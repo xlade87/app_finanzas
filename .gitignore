@@ -1,0 +1,73 @@
+# Entornos virtuales Python
+.venv/
+venv/
+env/
+ENV/
+
+# Archivos de Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Archivos de la base de datos SQLite
+*.db
+*.sqlite
+*.sqlite3
+finanzas.db
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+
+# Archivos de IDE/Editores
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Archivos de Flet temporales
+.flet/
+flet_runtime*
+flet_build/
+
+# Archivos de reportes generados
+*.pdf
+*.xlsx
+*.xls
+reporte_*.pdf
+reporte_*.xlsx
+
+# Logs y caché
+*.log
+*.cache
+
+# Archivos de configuración local
+config_local.py
+settings_local.py
+.env
+.env.local
+.env.*.local
+
+# Archivos de sistema operativo
+# Windows
+[Tt]humbs.db
+Desktop.ini
+
