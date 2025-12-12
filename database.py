@@ -42,7 +42,6 @@ def init_database():
     with get_db_connection() as conn:
         cursor = conn.cursor()
 
-
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS categorias (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,  -- ID automático único
@@ -68,16 +67,25 @@ def init_database():
             )
         ''')
 
-        # TABLA 3: ALERTAS (notificaciones del sistema)
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS alertas (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                mensaje TEXT NOT NULL,  -- Texto de la alerta
-                tipo TEXT NOT NULL CHECK(tipo IN ('INFO', 'ADVERTENCIA', 'CRITICO')),
-                fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- Fecha/hora automática
-                leida INTEGER DEFAULT 0  -- 0=no leída, 1=leída (SQLite no tiene boolean)
-            )
-        ''')
+        # TABLA 3: ALERTAS (notificaciones del sistema) - MIGRACIÓN INCLUIDA
+        # Primero verificar si la tabla existe con la estructura antigua
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='alertas'")
+        tabla_existe = cursor.fetchone()
+        
+        if tabla_existe:
+            # Migrar tabla existente
+            migrar_tabla_alertas(cursor)
+        else:
+            # Crear tabla nueva con estructura correcta
+            cursor.execute('''
+                CREATE TABLE alertas (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    mensaje TEXT NOT NULL,
+                    tipo TEXT NOT NULL,
+                    fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    leida INTEGER DEFAULT 0
+                )
+            ''')
 
         conn.commit()
 
@@ -258,6 +266,7 @@ def obtener_gastos_mes_actual() -> float:
 def crear_alerta(mensaje: str, tipo: str = 'INFO'):
     """
     Crea una nueva alerta en el sistema.
+    Tipos: 'INFO', 'SUCCESS', 'WARNING', 'ERROR'
     """
     with get_db_connection() as conn:
         cursor = conn.cursor()
@@ -268,9 +277,22 @@ def crear_alerta(mensaje: str, tipo: str = 'INFO'):
         conn.commit()
 
 
-def obtener_alertas_no_leidas(limite: int = 10):
+def crear_alerta_transaccion(tipo_transaccion: str, monto: float, exito: bool = True):
     """
-    Obtiene las alertas no leídas más recientes.
+    Crea alertas específicas para transacciones.
+    """
+    if exito:
+        tipo_texto = "ingreso" if tipo_transaccion == "INGRESO" else "gasto"
+        mensaje = f"✅ {tipo_texto.capitalize()} de ${monto:,.2f} agregado exitosamente"
+        crear_alerta(mensaje, "INFO")  # Usar tipo compatible
+    else:
+        mensaje = f"❌ Error al agregar transacción de ${monto:,.2f}"
+        crear_alerta(mensaje, "CRITICO")  # Usar tipo compatible
+
+
+def obtener_alertas_no_leidas(limite: int = 5):
+    """
+    Obtiene las alertas no leídas más recientes (máximo 5).
     """
     with get_db_connection() as conn:
         cursor = conn.cursor()
@@ -279,6 +301,18 @@ def obtener_alertas_no_leidas(limite: int = 10):
             (limite,)
         )
         return [dict(row) for row in cursor.fetchall()]
+
+
+def limpiar_alertas_antiguas():
+    """
+    Elimina alertas de más de 7 días para mantener la base limpia.
+    """
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "DELETE FROM alertas WHERE fecha < datetime('now', '-7 days')"
+        )
+        conn.commit()
 
 
 def marcar_alerta_como_leida(alerta_id: int):
@@ -294,6 +328,51 @@ def marcar_alerta_como_leida(alerta_id: int):
         conn.commit()
 
 
+def migrar_tabla_alertas(cursor):
+    """
+    Migra la tabla de alertas para soportar los nuevos tipos.
+    """
+    try:
+        # Crear tabla temporal con nueva estructura
+        cursor.execute('''
+            CREATE TABLE alertas_temp (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                mensaje TEXT NOT NULL,
+                tipo TEXT NOT NULL,
+                fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                leida INTEGER DEFAULT 0
+            )
+        ''')
+        
+        # Copiar datos existentes
+        cursor.execute('''
+            INSERT INTO alertas_temp (id, mensaje, tipo, fecha, leida)
+            SELECT id, mensaje, tipo, fecha, leida FROM alertas
+        ''')
+        
+        # Eliminar tabla antigua
+        cursor.execute('DROP TABLE alertas')
+        
+        # Renombrar tabla temporal
+        cursor.execute('ALTER TABLE alertas_temp RENAME TO alertas')
+        
+        print("✅ Tabla de alertas migrada exitosamente")
+        
+    except Exception as e:
+        print(f"Error en migración de alertas: {e}")
+        # Si falla la migración, crear tabla nueva
+        cursor.execute('DROP TABLE IF EXISTS alertas_temp')
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS alertas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                mensaje TEXT NOT NULL,
+                tipo TEXT NOT NULL,
+                fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                leida INTEGER DEFAULT 0
+            )
+        ''')
+
+
 def verificar_conexion() -> bool:
     """
     Verifica que la base de datos esté accesible.
@@ -303,3 +382,35 @@ def verificar_conexion() -> bool:
             return True
     except:
         return False
+
+def limpiar_datos_prueba():
+    """
+    Elimina todas las transacciones y alertas para empezar limpio.
+    USAR CON CUIDADO - Esta función elimina TODOS los datos.
+    """
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        
+        # Eliminar todas las transacciones
+        cursor.execute("DELETE FROM transacciones")
+        
+        # Eliminar todas las alertas
+        cursor.execute("DELETE FROM alertas")
+        
+        # Reiniciar los contadores de ID
+        cursor.execute("DELETE FROM sqlite_sequence WHERE name IN ('transacciones', 'alertas')")
+        
+        conn.commit()
+        
+        print("🗑️ Todos los datos de prueba han sido eliminados")
+        return True
+
+
+def contar_transacciones() -> int:
+    """
+    Cuenta el número total de transacciones en la base de datos.
+    """
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM transacciones")
+        return cursor.fetchone()[0]

@@ -1,13 +1,16 @@
+#!/usr/bin/env python3
+
 import flet as ft
 from datetime import datetime
 import sys
 
-# IMPORTACIONES
+# IMPORTACIONES BÁSICAS
 from database import (
     init_database, agregar_transaccion, obtener_transacciones,
     obtener_categorias, obtener_ingresos_mes_actual, obtener_gastos_mes_actual,
-    crear_alerta, obtener_alertas_no_leidas, verificar_conexion,
-    eliminar_transaccion
+    crear_alerta, crear_alerta_transaccion, obtener_alertas_no_leidas, 
+    verificar_conexion, eliminar_transaccion, limpiar_alertas_antiguas,
+    limpiar_datos_prueba, contar_transacciones
 )
 
 from validators import validar_transaccion
@@ -27,20 +30,10 @@ class AppController:
         self.page.theme_mode = ft.ThemeMode.LIGHT
         self.page.padding = 20
         self.page.scroll = ft.ScrollMode.AUTO
-        self.page.window_width = 400
+        self.page.window_width = 1200
         self.page.window_height = 800
         self.page.window_min_width = 800
         self.page.window_min_height = 600
-
-        self.page.theme = ft.Theme(
-            color_scheme=ft.ColorScheme(
-                primary=ft.Colors.BLUE,
-                secondary=ft.Colors.GREEN,
-                error=ft.Colors.RED,
-                surface=ft.Colors.WHITE,
-            ),
-            font_family="Segoe UI"
-        )
 
         # Variables de estado
         self.transacciones_cache = []
@@ -49,7 +42,7 @@ class AppController:
         self.tema_oscuro = False
 
         # Barra de aplicación
-        self.app_bar = ft.AppBar(
+        self.page.appbar = ft.AppBar(
             title=ft.Text("App Financiera", weight=ft.FontWeight.BOLD),
             center_title=True,
             bgcolor=ft.Colors.BLUE,
@@ -66,34 +59,37 @@ class AppController:
                     on_click=self.exportar_reportes
                 ),
                 ft.PopupMenuButton(
-                    icon=ft.Icons.MENU,
+                    icon=ft.Icons.MORE_VERT,
+                    tooltip="Más opciones",
                     items=[
                         ft.PopupMenuItem(
-                            text="Dashboard",
-                            on_click=lambda e: self.navigate_to("dashboard")
-                        ),
-                        ft.PopupMenuItem(
-                            text="Transacciones",
-                            on_click=lambda e: self.navigate_to("transacciones")
+                            text="🗑️ borrar todas las transacciones",
+                            on_click=self.confirmar_limpiar_datos
                         ),
                         ft.PopupMenuItem(),  # Separador
-                        ft.PopupMenuItem(text="Salir", on_click=self.salir_aplicacion),
+                        ft.PopupMenuItem(
+                            text="ℹ️ Acerca de",
+                            on_click=self.mostrar_acerca_de
+                        ),
                     ]
-                )
+                ),
             ]
         )
-
-        self.page.appbar = self.app_bar
 
     def inicializar_aplicacion(self):
         """Inicializa la aplicación"""
         try:
+            print("Inicializando aplicación...")
+            
             # Inicializar base de datos
             init_database()
 
             # Verificar conexión
             if not verificar_conexion():
                 raise Exception("No se pudo conectar a la base de datos")
+
+            # Limpiar alertas antiguas (más de 7 días)
+            limpiar_alertas_antiguas()
 
             # Cargar datos iniciales
             self.cargar_datos_iniciales()
@@ -106,8 +102,11 @@ class AppController:
 
             # Verificar alertas
             self.verificar_alertas_iniciales()
+            
+            print("Aplicación inicializada correctamente")
 
         except Exception as e:
+            print(f"Error en inicialización: {e}")
             self.mostrar_error_inicial(str(e))
 
     def cargar_datos_iniciales(self):
@@ -115,17 +114,20 @@ class AppController:
         self.transacciones_cache = obtener_transacciones(limite=50)
         self.categorias_cache = obtener_categorias()
 
-        # Crear alerta de bienvenida si no hay transacciones
+        # Crear alerta de bienvenida SOLO si no hay transacciones Y no hay alertas previas
         if len(self.transacciones_cache) == 0:
-            crear_alerta(
-                "¡Bienvenido a tu App Financiera! Comienza agregando tu primera transacción.",
-                "INFO"
-            )
+            alertas_existentes = obtener_alertas_no_leidas()
+            # Solo crear alerta de bienvenida si no hay alertas previas de bienvenida
+            if not any("Bienvenido" in alerta.get('mensaje', '') for alerta in alertas_existentes):
+                crear_alerta(
+                    "¡Bienvenido a tu App Financiera! Comienza agregando tu primera transacción.",
+                    "INFO"
+                )
 
     def crear_pantallas(self):
         """Crea todas las pantallas de la aplicación"""
 
-        # Dashboard (SIN datos_iniciales)
+        # Dashboard
         self.dashboard_screen = DashboardScreen(
             on_navigate=self.navigate_to,
             on_refresh=self.actualizar_dashboard
@@ -151,18 +153,14 @@ class AppController:
             self.page.clean()
 
             if screen_name == "dashboard":
-                # PRIMERO agregar a la página
                 self.page.add(self.dashboard_screen)
-                # LUEGO actualizar datos
                 self.actualizar_dashboard()
 
             elif screen_name == "transacciones":
-                # Actualizar lista de transacciones
                 self.transacciones_screen.actualizar_transacciones(self.transacciones_cache)
                 self.page.add(self.transacciones_screen)
 
             elif screen_name == "form_transaccion":
-                # Limpiar formulario si existe el método
                 if hasattr(self.formulario_screen, 'limpiar_formulario'):
                     self.formulario_screen.limpiar_formulario()
                 self.page.add(self.formulario_screen)
@@ -230,6 +228,13 @@ class AppController:
                 categoria_id=datos_transaccion.get('categoria_id')
             )
 
+            # Crear alerta de éxito en la base de datos
+            crear_alerta_transaccion(
+                datos_transaccion['tipo'], 
+                datos_transaccion['monto'], 
+                exito=True
+            )
+
             # Crear objeto de transacción para el cache
             nueva_transaccion = {
                 'id': transaccion_id,
@@ -250,7 +255,7 @@ class AppController:
             return True
 
         except Exception as e:
-            self.mostrar_mensaje(f"Error al guardar: {str(e)}", "error")
+            self.mostrar_mensaje(f"❌ Error: {str(e)}", "error")
             return False
 
     def eliminar_transaccion(self, transaccion_id: int):
@@ -258,6 +263,9 @@ class AppController:
         try:
             def confirmar_eliminar(e):
                 if eliminar_transaccion(transaccion_id):
+                    # Crear alerta de eliminación exitosa (usando tipo compatible)
+                    crear_alerta("✅ Transacción eliminada exitosamente", "INFO")
+                    
                     # Actualizar cache
                     self.transacciones_cache = [
                         t for t in self.transacciones_cache
@@ -267,6 +275,7 @@ class AppController:
                     self.page.close(dialog)
                     self.navigate_to("transacciones")
                 else:
+                    crear_alerta("❌ Error al eliminar transacción", "CRITICO")
                     self.mostrar_mensaje("❌ No se pudo eliminar la transacción", "error")
                     self.page.close(dialog)
 
@@ -291,24 +300,6 @@ class AppController:
 
         except Exception as e:
             self.mostrar_mensaje(f"Error: {str(e)}", "error")
-
-    def exportar_transacciones(self, formato: str = "excel"):
-        """Exporta las transacciones a Excel o PDF"""
-        try:
-            self.mostrar_mensaje("Generando reporte...", "info")
-
-            exito, ruta_archivo, mensaje = generar_reporte(
-                formato=formato,
-                filtros=self.filtros_actuales
-            )
-
-            if exito:
-                self.mostrar_mensaje(f"Reporte generado: {ruta_archivo}", "success")
-            else:
-                self.mostrar_mensaje(f" {mensaje}", "error")
-
-        except Exception as e:
-            self.mostrar_mensaje(f"Error al exportar: {str(e)}", "error")
 
     def exportar_reportes(self, e=None):
         """Muestra el menú de exportación"""
@@ -342,6 +333,27 @@ class AppController:
         )
 
         self.page.open(dialog)
+
+    def exportar_transacciones(self, formato: str = "excel"):
+        """Exporta las transacciones a Excel o PDF"""
+        try:
+            self.mostrar_mensaje("Generando reporte...", "info")
+
+            # Usar filtros vacíos si no están definidos
+            filtros = getattr(self, 'filtros_actuales', {})
+            
+            exito, ruta_archivo, mensaje = generar_reporte(
+                formato=formato,
+                filtros=filtros
+            )
+
+            if exito:
+                self.mostrar_mensaje(f"Reporte generado: {ruta_archivo}", "success")
+            else:
+                self.mostrar_mensaje(f"❌ {mensaje}", "error")
+
+        except Exception as e:
+            self.mostrar_mensaje(f"Error al exportar: {str(e)}", "error")
 
     def cambiar_tema(self, e=None):
         """Cambia entre tema claro y oscuro"""
@@ -436,20 +448,38 @@ class AppController:
                     return cat['nombre']
         return "Sin categoría"
 
-    def salir_aplicacion(self, e=None):
-        """Muestra diálogo de confirmación para salir"""
+    def confirmar_limpiar_datos(self, e=None):
+        """Muestra diálogo de confirmación para limpiar datos"""
+        total_transacciones = contar_transacciones()
+        
+        if total_transacciones == 0:
+            self.mostrar_mensaje("No hay datos para limpiar", "info")
+            return
 
-        def confirmar_salir(e):
-            self.page.window_close()
+        def ejecutar_limpieza(e):
+            try:
+                limpiar_datos_prueba()
+                # Recargar datos
+                self.transacciones_cache = []
+                self.mostrar_mensaje(f"✅ {total_transacciones} transacciones eliminadas", "success")
+                self.page.close(dialog)
+                self.navigate_to("dashboard")
+            except Exception as ex:
+                self.mostrar_mensaje(f"❌ Error al limpiar: {str(ex)}", "error")
+                self.page.close(dialog)
 
         dialog = ft.AlertDialog(
-            title=ft.Text("Confirmar salida"),
-            content=ft.Text("¿Estás seguro de salir de la aplicación?"),
+            title=ft.Text("⚠️ Confirmar limpieza"),
+            content=ft.Text(
+                f"¿Estás seguro de eliminar TODAS las {total_transacciones} transacciones?\n\n"
+                "Esta acción NO se puede deshacer.\n"
+                "Se eliminarán todas las transacciones y alertas."
+            ),
             actions=[
                 ft.TextButton("Cancelar", on_click=lambda e: self.page.close(dialog)),
                 ft.ElevatedButton(
-                    "Salir",
-                    on_click=confirmar_salir,
+                    "🗑️ Eliminar todo",
+                    on_click=ejecutar_limpieza,
                     bgcolor=ft.Colors.RED,
                     color=ft.Colors.WHITE
                 )
@@ -458,17 +488,62 @@ class AppController:
 
         self.page.open(dialog)
 
+    def mostrar_acerca_de(self, e=None):
+        """Muestra información sobre la aplicación"""
+        dialog = ft.AlertDialog(
+            title=ft.Text("📱 App Financiera"),
+            content=ft.Column([
+                ft.Text("Versión: 2.0", weight=ft.FontWeight.BOLD),
+                ft.Text("Desarrollado con Flet 0.28.3"),
+                ft.Divider(),
+                ft.Text("✨ Características:"),
+                ft.Text("• Gestión de ingresos y gastos"),
+                ft.Text("• Gráficos nativos interactivos"),
+                ft.Text("• Sistema de alertas inteligente"),
+                ft.Text("• Exportación a Excel y PDF"),
+                ft.Text("• Tema claro y oscuro"),
+                ft.Divider(),
+                ft.Text(f"📊 Transacciones registradas: {contar_transacciones()}")
+            ], tight=True, spacing=5),
+            actions=[
+                ft.TextButton("Cerrar", on_click=lambda e: self.page.close(dialog))
+            ]
+        )
+
+        self.page.open(dialog)
+
 
 def main(page: ft.Page):
     """Función principal que inicia la aplicación"""
-    AppController(page)
+    try:
+        AppController(page)
+    except Exception as e:
+        print(f"Critical error in main: {e}")
+        import traceback
+        traceback.print_exc()
+        
+        # Mostrar error en la página
+        page.add(
+            ft.Column([
+                ft.Icon(ft.Icons.ERROR, size=64, color=ft.Colors.RED),
+                ft.Text("Error Crítico", size=32, weight=ft.FontWeight.BOLD),
+                ft.Text(str(e), color=ft.Colors.RED),
+                ft.ElevatedButton(
+                    "Cerrar",
+                    on_click=lambda e: page.window_close()
+                )
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=20)
+        )
 
 
 if __name__ == "__main__":
     try:
+        print("Iniciando aplicación...")
         ft.app(target=main)
     except Exception as e:
+        print(f"Error crítico: {e}")
         import traceback
-
         traceback.print_exc()
         sys.exit(1)

@@ -2,7 +2,8 @@ import flet as ft
 from datetime import datetime
 from ui.components import (
     TarjetaResumen, BotonAccion, ItemTransaccion,
-    CampoTexto, CampoNumero, SelectorFecha, SelectorCategoria, CardAlerta
+    CampoTexto, CampoNumero, SelectorFecha, SelectorCategoria, CardAlerta,
+    GraficoMejorado
 )
 
 
@@ -28,7 +29,14 @@ class DashboardScreen(ft.Column):
 
         # Contenedores para listas dinámicas
         self.lista_transacciones = ft.Column(spacing=8)
-        self.lista_alertas = ft.Column(spacing=10)
+        self.lista_alertas = ft.Column(spacing=8)
+        
+        # Gráfico mejorado (con manejo de errores)
+        try:
+            self.grafico_mejorado = GraficoMejorado()
+        except Exception as e:
+            print(f"Error creando gráfico mejorado: {e}")
+            self.grafico_mejorado = None
 
         # Construir interfaz
         self.construir_interfaz()
@@ -66,24 +74,24 @@ class DashboardScreen(ft.Column):
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN
         )
 
-        # TARJETAS DE RESUMEN
+        # TARJETAS DE RESUMEN - FALLBACK A ROW NORMAL
         tarjetas = ft.Row(
             controls=[
                 self.tarjeta_ingresos,
                 self.tarjeta_gastos,
                 self.tarjeta_balance,
             ],
-            spacing=20,
+            spacing=15,
             wrap=True
         )
 
-        # TRANSACCIONES RECIENTES - SIN bgcolor específico
+        # TRANSACCIONES RECIENTES - COMPACTAS
         seccion_transacciones = ft.Container(
             content=ft.Column(
                 controls=[
                     ft.Row(
                         controls=[
-                            ft.Text("Últimas Transacciones", size=20, weight=ft.FontWeight.BOLD, expand=True),
+                            ft.Text("Últimas Transacciones", size=18, weight=ft.FontWeight.BOLD, expand=True),
                             ft.TextButton(
                                 "Ver todas",
                                 on_click=lambda e: self.on_navigate("transacciones")
@@ -92,43 +100,73 @@ class DashboardScreen(ft.Column):
                     ),
                     self.lista_transacciones,
                 ],
-                spacing=15
+                spacing=12
             ),
-            padding=20,
-            border_radius=12,
-            # ✅ bgcolor=None se adapta automáticamente al tema
+            padding=15,
+            border_radius=10,
+            bgcolor=None,
             border=ft.border.all(1, ft.Colors.OUTLINE)
         )
 
-        # ALERTAS - SIN bgcolor específico
+        # ALERTAS - COMPACTAS
         seccion_alertas = ft.Container(
             content=ft.Column(
                 controls=[
-                    ft.Text("Alertas Recientes", size=20, weight=ft.FontWeight.BOLD),
-                    self.lista_alertas,
+                    ft.Text("Alertas Recientes", size=18, weight=ft.FontWeight.BOLD),
+                    ft.Container(
+                        content=self.lista_alertas,
+                        height=180,  # Altura máxima fija más pequeña
+                        padding=10,
+                        border_radius=8,
+                        bgcolor=None,
+                        border=ft.border.all(1, ft.Colors.OUTLINE)
+                    ),
                 ],
-                spacing=15
+                spacing=12
             ),
-            padding=20,
-            border_radius=12,
-            # ✅ bgcolor=None se adapta automáticamente al tema
+            padding=15,
+            border_radius=10,
+            bgcolor=None,
             border=ft.border.all(1, ft.Colors.OUTLINE)
         )
 
-        # ENSAMBLAR TODO
-        self.controls = [
-            encabezado,
-            ft.Divider(height=1),
-            tarjetas,
-            ft.Row(
-                controls=[
-                    seccion_transacciones,
-                    seccion_alertas,
-                ],
-                spacing=20,
-                vertical_alignment=ft.CrossAxisAlignment.START
-            ),
-        ]
+        # SECCIÓN CON GRÁFICO MEJORADO (si está disponible)
+        if self.grafico_mejorado:
+            seccion_grafico = ft.Container(
+                content=self.grafico_mejorado,
+                margin=ft.margin.only(bottom=20)
+            )
+            
+            # Layout con gráfico mejorado
+            self.controls = [
+                encabezado,
+                ft.Divider(height=1),
+                tarjetas,
+                seccion_grafico,  # Gráfico en su propia fila con más espacio
+                ft.Row(
+                    controls=[
+                        seccion_transacciones,
+                        seccion_alertas,
+                    ],
+                    spacing=15,
+                    vertical_alignment=ft.CrossAxisAlignment.START
+                ),
+            ]
+        else:
+            # Layout sin gráfico (fallback)
+            self.controls = [
+                encabezado,
+                ft.Divider(height=1),
+                tarjetas,
+                ft.Row(
+                    controls=[
+                        seccion_transacciones,
+                        seccion_alertas,
+                    ],
+                    spacing=15,
+                    vertical_alignment=ft.CrossAxisAlignment.START
+                ),
+            ]
 
     def actualizar_datos(self, datos: dict):
         """Actualiza los datos mostrados en el dashboard"""
@@ -137,6 +175,16 @@ class DashboardScreen(ft.Column):
         self.tarjeta_ingresos.actualizar_valor(datos.get('ingresos_mes', 0), "Este mes")
         self.tarjeta_gastos.actualizar_valor(datos.get('gastos_mes', 0), "Este mes")
         self.tarjeta_balance.actualizar_valor(datos.get('balance_mes', 0), "Disponible")
+
+        # Actualizar gráfico mejorado (si está disponible)
+        if self.grafico_mejorado:
+            try:
+                self.grafico_mejorado.actualizar_datos(
+                    datos.get('ingresos_mes', 0),
+                    datos.get('gastos_mes', 0)
+                )
+            except Exception as e:
+                print(f"Error actualizando gráfico: {e}")
 
         # Actualizar transacciones recientes
         self.lista_transacciones.controls.clear()
@@ -150,16 +198,16 @@ class DashboardScreen(ft.Column):
                 ft.Text("No hay transacciones recientes", size=14, color=ft.Colors.GREY_500, italic=True)
             )
 
-        # Actualizar alertas
+        # Actualizar alertas (máximo 3, más compactas)
         self.lista_alertas.controls.clear()
         alertas = datos.get('alertas_pendientes', [])
 
         if alertas:
-            for alerta in alertas[:3]:
+            for alerta in alertas[:3]:  # Máximo 3 alertas
                 self.lista_alertas.controls.append(CardAlerta(alerta))
         else:
             self.lista_alertas.controls.append(
-                ft.Text("No hay alertas pendientes", size=14, color=ft.Colors.GREY_500, italic=True)
+                ft.Text("No hay alertas pendientes", size=12, color=ft.Colors.GREY_500, italic=True)
             )
 
 
